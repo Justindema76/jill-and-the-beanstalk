@@ -4,6 +4,7 @@ from covers import cat,status
 e=html.escape; A='https://admin.shopify.com/store/jill-and-the-beanstalk/products/'
 d=json.load(open('/private/tmp/claude-501/s/886438429819/scratchpad/wt/store-cleanup/work/staff-site-data.json'))['products']
 rows={str(r['id']):r for r in json.load(open('rows.json'))}
+live={x['id']:x for x in json.load(open('live_nocat.json'))}
 items=[]
 for p in d:
   if (p.get('productType') or '').strip(): continue
@@ -11,6 +12,7 @@ for p in d:
   c=cat.get(pid)
   if not r: items.append(dict(id=pid,title=p['title'],vendor=p['vendor'],cat=c,new='',st='hidden',sure=False)); continue
   c,st=status(r)
+  if st=='nocat' and pid not in live: st='type'
   items.append(dict(id=pid,title=r['title'],vendor=r['vendor'],cat=c,new=r['new'] if r['new']!='?' else '',st=st,sure=r['sure']))
 # order: needs a Type (unsure first), no category, covered, hidden
 O={'decide':0,'type':1,'nocat':2,'covered':3,'hidden':4}
@@ -25,11 +27,25 @@ def row(x):
   unsure='' if x['sure'] or not x['new'] else ' <span class=small>(not sure)</span>'
   catl=e(x['cat'].split(' > ')[-1]) if x['cat'] else '<span class=small>none</span>'
   return f'<tr data-t="{e(x["new"])}" data-s="{x["st"]}"><td><a href="{A}{x["id"]}" target=_blank rel=noopener>{e(x["title"])}</a><div class=small>{e(x["vendor"] or "")}</div></td><td>{catl}</td><td><b>{e(x["new"]) or "—"}</b>{unsure}</td><td><span class="pill {cls}">{l}</span></td></tr>'
+
+NEED=[x for x in live.values()]
+def crow(x):
+  if re.search(r'need?h?oh',x['title'],re.I): what,cls='Leave it: Needoh stays uncategorized','p-ok'
+  elif not x['online']: what,cls='Not on the online store','p-cat'
+  else: what,cls='Pick a category','p-warn'
+  return f'<tr><td><a href="{A}{x["id"]}" target=_blank rel=noopener>{e(x["title"])}</a></td><td><span class="pill {cls}">{what}</span></td></tr>'
+import re
+NEED.sort(key=lambda x:(bool(re.search(r'need?h?oh',x['title'],re.I)),not x['online'],x['title'].lower()))
+ncat=sum(1 for x in NEED if x['online'] and not re.search(r'need?h?oh',x['title'],re.I))
+catsec=f'''<h2 id=cats>1. Products that need a category ({ncat})</h2>
+<p class=small>Live from the store today: active products whose category is blank or "Uncategorized". Click one, then set <b>Category</b> in the Product details box. Needoh stays uncategorized on purpose.</p>
+<div class="tbl"><table><tr><th>Product</th><th>What to do</th></tr>{"".join(crow(x) for x in NEED)}</table></div>
+<h2 id=types-sec>2. Products with no Type ({len(items):,})</h2>'''
 css=open('/private/tmp/claude-501/s/886438429819/scratchpad/wt/docs/index.html').read()
 css=css[css.index('<link rel="preconnect"'):css.index('</style>')+8]
-nav='<nav aria-label="Pages"><a href="index.html">Home</a><a href="collections.html">Collections</a><a href="tags.html">Tags</a><a href="types.html">Types</a><a href="new-types.html" class=on aria-current=page>No Type</a><a href="products.html">Products to Fix</a><a href="keep.html">Keep List</a></nav>'
+nav='<nav aria-label="Pages"><a href="index.html">Home</a><a href="collections.html">Collections</a><a href="tags.html">Tags</a><a href="types.html">Types</a><a href="new-types.html" class=on aria-current=page>Products to sort</a><a href="products.html">Products to Fix</a><a href="keep.html">Keep List</a></nav>'
 page=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Products with no Type · Jill and the Beanstalk</title>{css}
+<title>Products to sort · Jill and the Beanstalk</title>{css}
 <style>
 .chips{{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 16px}}
 .chip{{font:inherit;font-size:13px;border:2px solid var(--line);background:#fff;border-radius:999px;padding:3px 10px;cursor:pointer;color:var(--ink)}}
@@ -39,12 +55,13 @@ page=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewpo
 </style>
 <header class="top"><div class="in"><a class="brand" href="index.html">Jill <span>&amp;</span> the Beanstalk</a>{nav}</div></header>
 <main>
-<h1>Products with no Type</h1>
-<p class="lead">{len(items):,} active products have no Type. Each one shows its category and the Type I suggest. A Type is only needed where the category doesn't already say what the product is. <b>Nothing has been changed yet.</b></p>
+<h1>Products to sort</h1>
+<p class="lead">Step 1: give these products a category. Step 2: {len(items):,} active products have no Type. Each one shows its category and the Type I suggest. A Type is only needed where the category doesn't already say what the product is. <b>Nothing has been changed yet.</b></p>
+{catsec}
 <div class="stats">
 <div class="stat c3"><b>{need:,}</b><span>need a Type</span></div>
 <div class="stat c4"><b>{cnt['covered']:,}</b><span>category already covers it</span></div>
-<div class="stat c2"><b>{cnt['nocat']:,}</b><span>need a category first</span></div>
+<div class="stat c2"><b>{cnt['nocat']:,}</b><span>no Type and no category</span></div>
 <div class="stat c1"><b>{cnt['hidden']:,}</b><span>not on the online store</span></div></div>
 <div class=show><button class="chip on" data-s="">Everything</button><button class=chip data-s="need">Need a Type</button><button class=chip data-s="covered">Category covers it</button><button class=chip data-s="nocat">Need a category</button></div>
 <h2 style="margin-bottom:0">Suggested Types <span class=small>(click one to see its products)</span></h2>
