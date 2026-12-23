@@ -347,7 +347,7 @@ cards = [('products.html', 'Products to Fix', 'Active products shoppers can\'t f
          ('collections.html', 'Collections', 'What puts products into each collection: categories, tags, Types and brands.', f'{len(cols):,} collections', 'c2'),
          ('tags.html', 'Tags', 'Every tag, how many products have it and how many collections use it.', f'{len(tag_count):,} tags', 'c3'),
          ('types.html', 'Types', 'Every product Type and the collections that use it.', f'{len(type_count):,} Types', 'c4'),
-         ('new-types.html', 'New Types (draft)', 'The proposed short Type list, with every product matched. Nothing changed yet.', '61 Types', 'c1'),
+         ('new-types.html', 'New Types (draft)', 'The proposed short Type list, with every product matched. Nothing changed yet.', '62 Types', 'c1'),
          ('keep.html', 'Keep List', 'Tags and Types that never get removed, plus the Needoh rule.', f'{len({t.lower() for t in rule_tags + HELD_TAGS}):,} tags kept', 'c5')]
 page('index.html', 'Home', f"""<h1>Hi team!</h1>
 <p class="lead">Everything you need to keep the store tidy. Pick a list below, or use the menu at the top.</p>
