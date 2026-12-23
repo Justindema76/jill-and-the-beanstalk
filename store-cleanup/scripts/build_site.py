@@ -1,9 +1,9 @@
 """Build the staff website (docs/) from a Shopify export and the collection rules.
 
 Usage: python3 build_site.py
-Reads  ../work/products-collections-export.jsonl  (bulk export of products + their collections)
-       ../work/collection-rules-now.json          (collections query with ruleSet)
-       ../work/category-names.json                (TaxonomyCategory id -> fullName)
+Reads  ../work/staff-site-data.json  {collections, tags, products (active only), fix}
+       collections: id, title, count, groups[{join, rules, picked}], includes, never
+       (from Collection.sources; Shopify retired ruleSet in Admin API 2026-10)
 Writes ../../docs/*.html
 """
 import collections
@@ -48,42 +48,43 @@ def spelling_key(t):
 
 
 # ---------- load ----------
-products, in_cols = {}, collections.defaultdict(list)
-for line in open(os.path.join(WORK, 'products-collections-export.jsonl')):
-    row = json.loads(line)
-    if '__parentId' in row:
-        in_cols[row['__parentId']].append(row['title'])
-    else:
-        products[row['id']] = row
-cols = json.load(open(os.path.join(WORK, 'collection-rules-now.json')))['data']['collections']['nodes']
-cat_names = {n['id']: n['fullName'] for n in json.load(open(os.path.join(WORK, 'category-names.json')))['data']['nodes'] if n}
-# Fill in names for any category a product uses but the lookup file lacks.
-for p in products.values():
-    if p.get('category') and p['category'].get('id'):
-        cat_names.setdefault(p['category']['id'], p['category']['fullName'])
-cols.sort(key=lambda c: c['title'].lower())
+data = json.load(open(os.path.join(WORK, 'staff-site-data.json')))
+products = data['products']
+cols = sorted(data['collections'], key=lambda c: c['title'].lower())
+for c in cols:
+    c['rules'] = [(r['column'], r['relation'], v.strip()) for g in c['groups'] for r in g['rules'] for v in r['values']]
 
 # ---------- which collections use each tag / type ----------
 tag_cols = collections.defaultdict(set)    # lower(tag) -> collection titles
+never_cols = collections.defaultdict(set)  # lower(tag) -> collections that tag keeps products out of
 type_rules = []                            # (relation, lower(condition), collection title)
 for c in cols:
-    for r in (c['ruleSet'] or {}).get('rules', []):
-        if r['column'] == 'TAG':
-            tag_cols[r['condition'].strip().lower()].add(c['title'])
-        elif r['column'] == 'TYPE':
-            type_rules.append((r['relation'], r['condition'].strip().lower(), c['title']))
+    for col, rel, val in c['rules']:
+        if col == 'TAG':
+            tag_cols[val.lower()].add(c['title'])
+        elif col == 'TYPE':
+            type_rules.append((rel, val.lower(), c['title']))
+    for t in c['never']:
+        never_cols[t.strip().lower()].add(c['title'])
 
-tag_count = collections.Counter(t.strip() for p in products.values() for t in p.get('tags') or [])
-type_count = collections.Counter((p.get('productType') or '').strip() for p in products.values())
+# Tags match whatever the capitals, so count them that way under Shopify's own spelling.
+tag_count = collections.Counter()
+spelling = {}
+for t in data['tags']:
+    spelling.setdefault(t.strip().lower(), t.strip())
+    tag_count[spelling[t.strip().lower()]] += 0
+for p in products:
+    for k in {t.strip().lower() for t in p['tags']}:
+        tag_count[spelling.setdefault(k, k)] += 1
+type_count = collections.Counter(p['productType'].strip() for p in products)
 blank_types = type_count.pop('', 0)
 
 # Rule tags that no product carries yet still belong on the list.
-have = {t.lower() for t in tag_count}
 for c in cols:
-    for r in (c['ruleSet'] or {}).get('rules', []):
-        if r['column'] == 'TAG' and r['condition'].strip().lower() not in have:
-            tag_count[r['condition'].strip()] += 0
-            have.add(r['condition'].strip().lower())
+    for col, rel, val in c['rules']:
+        if col == 'TAG' and val.lower() not in spelling:
+            spelling[val.lower()] = val
+            tag_count[val] += 0
 
 
 def collections_for_type(t):
@@ -213,28 +214,29 @@ tag_rows, used_tags, unused_tags, dup_tags = [], 0, 0, 0
 for t in sorted(tag_count, key=str.lower):
     cl = sorted(tag_cols.get(t.lower(), ()), key=str.lower)
     others = [o for o in by_key[spelling_key(t)] if o != t]
-    flags = ['used' if cl else 'unused']
+    nv = len(never_cols.get(t.lower(), ()))
+    flags = ['used' if cl or nv else 'unused']
     if t.lower() in held_lower:
         flags.append('held')
     if others:
         flags.append('dup')
         dup_tags += 1
-    used_tags += bool(cl)
-    unused_tags += not cl
+    used_tags += bool(cl or nv)
+    unused_tags += not (cl or nv)
     n = tag_count[t]
     tag_rows.append(
         f'<tr data-f="{" ".join(flags)}" data-s="{esc((t + " " + " ".join(cl)).lower())}" data-a="{esc(t.lower())}" data-c="{len(cl)}" data-p="{n}">'
-        f'<td><b>{esc(t)}</b>{"<br><span class=small>Kept on purpose</span>" if "held" in flags else ""}</td>'
+        f'<td><b>{esc(t)}</b>{"<br><span class=small>Kept on purpose</span>" if "held" in flags else ""}{f"<br><span class=small>Keeps products OUT of {nv} collections</span>" if nv else ""}</td>'
         f'<td class=num>{"<span class=zero>0</span>" if not n else f"{n:,}"}</td>'
         f'<td class=num><span class="big{"" if cl else " none"}">{len(cl)}</span></td>'
         f'<td>{coll_pills(cl)}</td>'
         f'<td class=small>{esc(", ".join(others))}</td></tr>')
 page('tags.html', 'Tags', f"""<h1>Tags</h1>
-<p class="lead">Every tag on the store, with how many products carry it and how many collections use it.
+<p class="lead">Every tag on the store, with how many active products carry it and how many collections use it.
 Collections match tags without caring about capitals, so "Barbie" and "barbie" count as the same tag.</p>
 {stats([('tags on the store', len(tag_count)), ('used by a collection', used_tags), ('not used by any collection', unused_tags), ('spelled more than one way', dup_tags)])}
 <div data-list>{tools('Search tags or collections…', [('', 'All'), ('used', 'Used by collections'), ('unused', 'Not used'), ('dup', 'Spelled more than one way'), ('held', 'Kept on purpose')], [('a', 'A to Z'), ('c', 'Most collections'), ('p', 'Most products')])}
-<div class="tbl"><table><thead><tr><th>Tag</th><th>Products</th><th>Collections</th><th>Which collections</th><th>Also spelled</th></tr></thead><tbody>{''.join(tag_rows)}</tbody></table></div></div>""")
+<div class="tbl"><table><thead><tr><th>Tag</th><th>Active products</th><th>Collections</th><th>Which collections</th><th>Also spelled</th></tr></thead><tbody>{''.join(tag_rows)}</tbody></table></div></div>""")
 
 # ---------- Types ----------
 type_rows, used_types = [], 0
@@ -247,86 +249,91 @@ for t in sorted(type_count, key=str.lower):
         f'<td><b>{esc(t)}</b></td><td class=num>{n:,}</td>'
         f'<td class=num><span class="big{"" if cl else " none"}">{len(cl)}</span></td><td>{coll_pills(cl)}</td></tr>')
 page('types.html', 'Types', f"""<h1>Product Types</h1>
-<p class="lead">Every product Type, with how many products have it and how many collections use it.
-Every Type is capitalized and there are no duplicate spellings.</p>
-{stats([('Types', len(type_count)), ('used by a collection', used_types), ('products with no Type', blank_types)])}
+<p class="lead">Every product Type, with how many active products have it and how many collections use it.</p>
+{stats([('Types', len(type_count)), ('used by a collection', used_types), ('active products with no Type', blank_types)])}
 <div data-list>{tools('Search Types or collections…', [('', 'All'), ('used', 'Used by collections'), ('unused', 'Not used')], [('a', 'A to Z'), ('p', 'Most products'), ('c', 'Most collections')])}
-<div class="tbl"><table><thead><tr><th>Type</th><th>Products</th><th>Collections</th><th>Which collections</th></tr></thead><tbody>{''.join(type_rows)}</tbody></table></div></div>""")
+<div class="tbl"><table><thead><tr><th>Type</th><th>Active products</th><th>Collections</th><th>Which collections</th></tr></thead><tbody>{''.join(type_rows)}</tbody></table></div></div>""")
 
 # ---------- Collections ----------
-LABEL = {'TAG': ('Tag', 'p-tag'), 'PRODUCT_CATEGORY_ID': ('Category', 'p-cat'), 'PRODUCT_TAXONOMY_NODE_ID': ('Old category', 'p-cat'),
+LABEL = {'TAG': ('Tag', 'p-tag'), 'CATEGORY': ('Category', 'p-cat'),
          'TYPE': ('Type', 'p-type'), 'VENDOR': ('Brand', 'p-vendor'), 'TITLE': ('Title', 'p-other')}
 col_rows, kinds_n = [], collections.Counter()
 for c in cols:
-    rs = c['ruleSet']
-    pills, kinds, search = [], set(), [c['title']]
-    if not rs:
+    kinds, search, blocks = set(), [c['title']], []
+    for g in c['groups']:
+        pills = []
+        for r in g['rules']:
+            name, cls = LABEL.get(r['column'], ('', 'p-other'))
+            rel = ' contains' if r['relation'] == 'CONTAINS' else ''
+            kinds.add({'TAG': 'tag', 'CATEGORY': 'cat', 'TYPE': 'type', 'VENDOR': 'vendor'}.get(r['column'], 'other'))
+            one = []
+            for v in r['values']:
+                search.append(v)
+                short = v.split(' > ')[-1] if r['column'] == 'CATEGORY' else v
+                one.append(f'<span class="pill {cls}" title="{esc(v)}">{f"{name}{rel}: " if name else ""}{esc(short)}</span>')
+            pills.append((' <span class=small>and</span> ' if r['all'] else '').join(one))
+        if pills:
+            many = sum(len(r['values']) for r in g['rules']) > 1
+            both = g['join'] == 'ALL' and len(pills) > 1
+            join = 'All of these' if both else ('Any one of these' if many else 'This')
+            blocks.append(f'<span class=small>{join}:</span><br>' + (' <span class=small>and</span> ' if both else '').join(pills))
+        if g['picked']:
+            kinds.add('manual')
+            blocks.append('<span class="pill p-other">Hand-picked products</span>')
+    if c['includes']:
+        kinds.add('group')
+        search += c['includes']
+        blocks.append('<span class=small>Everything in these collections:</span><br>' + coll_pills(c['includes']))
+    if not blocks:
         kinds.add('manual')
-        how = '<span class="pill p-other">Hand-picked products</span>'
-    else:
-        for r in rs['rules']:
-            col = r['column']
-            name, cls = LABEL.get(col, ('Rule', 'p-other'))
-            val = r['condition']
-            if col == 'PRODUCT_CATEGORY_ID':
-                full = cat_names.get(val, val)
-                val = full.split(' > ')[-1]
-                search.append(full)
-                pills.append(f'<span class="pill {cls}" title="{esc(full)}">{name}: {esc(val)}</span>')
-            elif col in LABEL:
-                rel = '' if r['relation'] == 'EQUALS' else ' contains'
-                pills.append(f'<span class="pill {cls}">{name}{rel}: {esc(val)}</span>')
-            else:
-                pills.append(f'<span class="pill p-other">{esc(col.replace("_", " ").title())} {esc(r["relation"].replace("_", " ").lower())} {esc(val)}</span>')
-            search.append(val)
-            kinds.add({'TAG': 'tag', 'PRODUCT_CATEGORY_ID': 'cat', 'PRODUCT_TAXONOMY_NODE_ID': 'cat', 'TYPE': 'type', 'VENDOR': 'vendor'}.get(col, 'other'))
-        joiner = 'Any one of these' if rs['appliedDisjunctively'] else 'All of these'
-        how = f'<span class=small>{joiner}:</span><br>' + ''.join(pills)
+        blocks.append('<span class="pill p-other">Hand-picked products</span>')
+    if c['never']:
+        search += c['never']
+        blocks.append('<span class=small>Never lets in: ' + ', '.join(f'tag {esc(t)}' for t in c['never']) + '</span>')
+    how = '<br>'.join(blocks)
     for k in kinds:
         kinds_n[k] += 1
-    n = c['productsCount']['count']
+    n = c['count']
     col_rows.append(
-        f'<tr data-f="{" ".join(sorted(kinds))}" data-s="{esc(" ".join(search).lower())}" data-a="{esc(c["title"].lower())}" data-p="{n}" data-r="{len(rs["rules"]) if rs else 0}">'
+        f'<tr data-f="{" ".join(sorted(kinds))}" data-s="{esc(" ".join(search).lower())}" data-a="{esc(c["title"].lower())}" data-p="{n}" data-r="{len(c["rules"])}">'
         f'<td><a href="{ADMIN}collections/{gid_num(c["id"])}" target="_blank" rel="noopener"><b>{esc(c["title"])}</b></a></td>'
         f'<td class=num>{n:,}</td><td>{how}</td></tr>')
 page('collections.html', 'Collections', f"""<h1>Collections</h1>
 <p class="lead">Every collection and what puts products into it. To get a product into a collection, give it one of the
-categories, tags, Types or brands shown on that row. Click a collection to open it in Shopify.</p>
-{stats([('collections', len(cols)), ('use categories', kinds_n['cat']), ('use tags', kinds_n['tag']), ('use Types', kinds_n['type']), ('hand-picked', kinds_n['manual'])])}
-<div class="note">The <b>Books</b> collection looks for the Type <b>Work Book</b>, but products use <b>Workbook</b>. Change that condition to <b>Workbook</b> in Shopify so those products show up.</div>
-<div data-list>{tools('Search collections, categories, tags, brands…', [('', 'All'), ('cat', 'Uses categories'), ('tag', 'Uses tags'), ('type', 'Uses Types'), ('vendor', 'Uses brands'), ('manual', 'Hand-picked')], [('a', 'A to Z'), ('p', 'Most products'), ('r', 'Most conditions')])}
+categories, tags, Types or brands shown on that row. Product counts include drafts. Click a collection to open it in Shopify.</p>
+{stats([('collections', len(cols)), ('use categories', kinds_n['cat']), ('use tags', kinds_n['tag']), ('use Types', kinds_n['type']), ('hand-picked', kinds_n['manual']), ('made of other collections', kinds_n['group'])])}
+<div data-list>{tools('Search collections, categories, tags, brands…', [('', 'All'), ('cat', 'Uses categories'), ('tag', 'Uses tags'), ('type', 'Uses Types'), ('vendor', 'Uses brands'), ('manual', 'Hand-picked'), ('group', 'Made of other collections')], [('a', 'A to Z'), ('p', 'Most products'), ('r', 'Most conditions')])}
 <div class="tbl"><table><thead><tr><th>Collection</th><th>Products</th><th>Products get in by</th></tr></thead><tbody>{''.join(col_rows)}</tbody></table></div></div>""")
 
 # ---------- Products to fix ----------
-prod_rows, n_active, n_other = [], 0, 0
-for pid, p in sorted(products.items(), key=lambda kv: (((kv[1].get('category') or {}).get('fullName') or ''), kv[1]['title'].lower())):
-    titles = in_cols[pid]
-    if any(t not in NOT_REAL for t in titles) or p['status'] != 'ACTIVE':
+prod_rows, n_active = [], 0
+for p in sorted(data['fix'], key=lambda p: ((p.get('category') or {}).get('fullName') or '', p['title'].lower())):
+    pid, titles = p['id'], [c['title'] for c in p['collections']['nodes']]
+    if any(t not in NOT_REAL for t in titles):
         continue
-    active = p['status'] == 'ACTIVE'
-    n_active += active
-    n_other += not active
+    n_active += 1
     full = (p.get('category') or {}).get('fullName') or ''
     leaf = full.split(' > ')[-1] if full else ''
     tags = p.get('tags') or []
-    status_note = '' if active else f'<br><span class=small>{p["status"].title()}</span>'
     prod_rows.append(
-        f'<tr data-f="{"active" if active else "other"}{" nocat" if not full else ""}" data-s="{esc(" ".join([p["title"], full, p.get("productType") or "", p.get("vendor") or "", " ".join(tags)]).lower())}" data-a="{esc((full or "~").lower())}">'
-        f'<td><a href="{ADMIN}products/{gid_num(pid)}" target="_blank" rel="noopener">{esc(p["title"])}</a>{status_note}</td>'
+        f'<tr data-f="{"nocat" if not full or full == "Uncategorized" else ""}" data-s="{esc(" ".join([p["title"], full, p.get("productType") or "", p.get("vendor") or "", " ".join(tags)]).lower())}" data-a="{esc((full or "~").lower())}">'
+        f'<td><a href="{ADMIN}products/{gid_num(pid)}" target="_blank" rel="noopener">{esc(p["title"])}</a></td>'
         f'<td>{f"<b>{esc(leaf)}</b><br><span class=small>{esc(full)}</span>" if full else "<span class=zero>No category</span>"}</td>'
         f'<td>{esc(p.get("productType") or "")}</td><td>{esc(p.get("vendor") or "")}</td>'
         f'<td class=small>{esc(", ".join(tags))}</td><td class=small>{esc(", ".join(titles)) or "Nothing"}</td></tr>')
 page('products.html', 'Products to Fix', f"""<h1>Products to Fix</h1>
 <p class="lead">Active products shoppers can't find by browsing, because they aren't in any real collection
 (being only in New Arrivals, Sale, 5% HST, Made in Canada, Designed in Canada, Compared Prices or Orderly Emails doesn't count).
-Fix one by giving it a category that a collection uses (see <a href="collections.html">Collections</a>). Needoh products always stay Uncategorized.</p>
+Fix one by giving it a category that a collection uses (see <a href="collections.html">Collections</a>). Needoh products always stay Uncategorized.
+A product with the tag <b>nofun10</b> is kept out of most collections by that tag, so a category alone won't fix it.</p>
 {stats([('active products to fix', n_active)])}
 <div data-list>{tools('Search product, category, brand, tag…', [('', 'All'), ('nocat', 'No category')])}
 <div class="tbl"><table><thead><tr><th>Product</th><th>Category</th><th>Type</th><th>Brand</th><th>Tags</th><th>Only in</th></tr></thead><tbody>{''.join(prod_rows)}</tbody></table></div></div>""")
 
 # ---------- Keep list ----------
-rule_tags = sorted({r['condition'].strip() for c in cols for r in (c['ruleSet'] or {}).get('rules', []) if r['column'] == 'TAG'}, key=str.lower)
-rule_types = sorted({r['condition'].strip() for c in cols for r in (c['ruleSet'] or {}).get('rules', []) if r['column'] == 'TYPE'}, key=str.lower)
+rule_tags = sorted({spelling[v.lower()] for c in cols for col, rel, v in c['rules'] if col == 'TAG'}
+                   | {spelling.get(t.lower(), t) for c in cols for t in c['never']}, key=str.lower)
+rule_types = sorted({v for c in cols for col, rel, v in c['rules'] if col == 'TYPE'}, key=str.lower)
 pills = lambda xs, cls: ''.join(f'<span class="pill {cls}">{esc(x)}</span>' for x in xs)
 page('keep.html', 'Keep List', f"""<h1>Keep List</h1>
 <p class="lead">Things the cleanup never removes. If a collection uses it, it stays.</p>
@@ -340,9 +347,9 @@ cards = [('products.html', 'Products to Fix', 'Active products shoppers can\'t f
          ('collections.html', 'Collections', 'What puts products into each collection: categories, tags, Types and brands.', f'{len(cols):,} collections', 'c2'),
          ('tags.html', 'Tags', 'Every tag, how many products have it and how many collections use it.', f'{len(tag_count):,} tags', 'c3'),
          ('types.html', 'Types', 'Every product Type and the collections that use it.', f'{len(type_count):,} Types', 'c4'),
-         ('keep.html', 'Keep List', 'Tags and Types that never get removed, plus the Needoh rule.', f'{len(rule_tags) + len(HELD_TAGS):,} tags kept', 'c5')]
+         ('keep.html', 'Keep List', 'Tags and Types that never get removed, plus the Needoh rule.', f'{len({t.lower() for t in rule_tags + HELD_TAGS}):,} tags kept', 'c5')]
 page('index.html', 'Home', f"""<h1>Hi team!</h1>
 <p class="lead">Everything you need to keep the store tidy. Pick a list below, or use the menu at the top.</p>
 <div class="cards">{''.join(f'<a class="card {c}" href="{h}"><b>{t}</b><span>{d}</span><em>{s}</em></a>' for h, t, d, s, c in cards)}</div>""")
 
-print(f'tags {len(tag_count)} (used {used_tags}), types {len(type_count)} (used {used_types}), collections {len(cols)}, products to fix {n_active}+{n_other}')
+print(f'tags {len(tag_count)} (used {used_tags}), types {len(type_count)} (used {used_types}), collections {len(cols)}, products to fix {n_active}')
