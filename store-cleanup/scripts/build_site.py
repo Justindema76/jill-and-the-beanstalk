@@ -95,7 +95,7 @@ def collections_for_type(t):
 
 # ---------- page shell ----------
 NAV = [('index.html', 'Home'), ('collections.html', 'Collections'), ('tags.html', 'Tags'),
-       ('types.html', 'Types'), ('new-types.html', 'Products to sort'), ('products.html', 'Products to Fix'), ('keep.html', 'Keep List')]
+       ('types.html', 'Types'), ('no-category.html', 'No Category'), ('new-types.html', 'No Type'), ('products.html', 'Products to Fix'), ('keep.html', 'Keep List')]
 UPDATED = datetime.date.today().strftime('%B %-d, %Y')
 
 CSS = """
@@ -347,7 +347,7 @@ cards = [('products.html', 'Products to Fix', 'Active products shoppers can\'t f
          ('collections.html', 'Collections', 'What puts products into each collection: categories, tags, Types and brands.', f'{len(cols):,} collections', 'c2'),
          ('tags.html', 'Tags', 'Every tag, how many products have it and how many collections use it.', f'{len(tag_count):,} tags', 'c3'),
          ('types.html', 'Types', 'Every product Type and the collections that use it.', f'{len(type_count):,} Types', 'c4'),
-         ('new-types.html', 'Products to sort', 'The active products with no Type, with the Type each one needs.', f'{blank_types:,} products', 'c1'),
+         ('new-types.html', 'No Type', 'The active products with no Type, with the Type each one needs.', f'{blank_types:,} products', 'c1'),
          ('keep.html', 'Keep List', 'Tags and Types that never get removed, plus the Needoh rule.', f'{len({t.lower() for t in rule_tags + HELD_TAGS}):,} tags kept', 'c5')]
 page('index.html', 'Home', f"""<h1>Hi team!</h1>
 <p class="lead">Everything you need to keep the store tidy. Pick a list below, or use the menu at the top.</p>
