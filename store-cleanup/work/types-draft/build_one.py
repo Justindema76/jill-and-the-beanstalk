@@ -29,23 +29,26 @@ def row(x):
   return f'<tr data-t="{e(x["new"])}" data-s="{x["st"]}"><td><a href="{A}{x["id"]}" target=_blank rel=noopener>{e(x["title"])}</a><div class=small>{e(x["vendor"] or "")}</div></td><td>{catl}</td><td><b>{e(x["new"]) or "—"}</b>{unsure}</td><td><span class="pill {cls}">{l}</span></td></tr>'
 
 NEED=[x for x in live.values()]
+DR={d['id']:d for d in json.load(open('catdraft.json'))}
 def crow(x):
   if re.search(r'need?h?oh',x['title'],re.I): what,cls='Leave it: Needoh stays uncategorized','p-ok'
   elif not x['online']: what,cls='Not on the online store','p-cat'
-  else: what,cls='Pick a category','p-warn'
-  return f'<tr><td><a href="{A}{x["id"]}" target=_blank rel=noopener>{e(x["title"])}</a></td><td><span class="pill {cls}">{what}</span></td></tr>'
+  else: what,cls=('Check this one','p-warn') if not DR[x['id']]['sure'] else ('Looks right','p-ok')
+  d=DR.get(x['id'])
+  sug=(f'<b>{e(d["cat"].split(" > ")[-1])}</b>'+('' if d['sure'] else ' <span class=small>(not sure)</span>')+f'<div class=small>{e(d["cat"])}</div>') if d else '—'
+  return f'<tr><td><a href="{A}{x["id"]}" target=_blank rel=noopener>{e(x["title"])}</a></td><td>{sug}</td><td><span class="pill {cls}">{what}</span></td></tr>'
 import re
-NEED.sort(key=lambda x:(bool(re.search(r'need?h?oh',x['title'],re.I)),not x['online'],x['title'].lower()))
+NEED.sort(key=lambda x:(bool(re.search(r'need?h?oh',x['title'],re.I)),not x['online'],DR.get(x['id'],{}).get('sure',True),x['title'].lower()))
 ncat=sum(1 for x in NEED if x['online'] and not re.search(r'need?h?oh',x['title'],re.I))
 catsec=f'''<h2 id=cats>1. Products that need a category ({ncat})</h2>
-<p class=small>Live from the store today: active products whose category is blank or "Uncategorized". Click one, then set <b>Category</b> in the Product details box. Needoh stays uncategorized on purpose.</p>
-<div class="tbl"><table><tr><th>Product</th><th>What to do</th></tr>{"".join(crow(x) for x in NEED)}</table></div>
+<p class=small>Live from the store today: active products whose category is blank or "Uncategorized". Each one has a suggested category, taken from categories already used in the store. Nothing is changed until you say go. Needoh stays uncategorized on purpose.</p>
+<div class="tbl"><table><tr><th>Product</th><th>Suggested category</th><th>What to do</th></tr>{"".join(crow(x) for x in NEED)}</table></div>
 <h2 id=types-sec>2. Products with no Type ({len(items):,})</h2>'''
 css=open('/private/tmp/claude-501/s/886438429819/scratchpad/wt/docs/index.html').read()
 css=css[css.index('<link rel="preconnect"'):css.index('</style>')+8]
-nav='<nav aria-label="Pages"><a href="index.html">Home</a><a href="collections.html">Collections</a><a href="tags.html">Tags</a><a href="types.html">Types</a><a href="new-types.html" class=on aria-current=page>Products to sort</a><a href="products.html">Products to Fix</a><a href="keep.html">Keep List</a></nav>'
+nav='<nav aria-label="Pages"><a href="index.html">Home</a><a href="collections.html">Collections</a><a href="tags.html">Tags</a><a href="types.html">Types</a><a href="no-category.html">No Category</a><a href="new-types.html" class=on aria-current=page>No Type</a><a href="products.html">Products to Fix</a><a href="keep.html">Keep List</a></nav>'
 page=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Products to sort · Jill and the Beanstalk</title>{css}
+<title>Products with no Type · Jill and the Beanstalk</title>{css}
 <style>
 .chips{{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 16px}}
 .chip{{font:inherit;font-size:13px;border:2px solid var(--line);background:#fff;border-radius:999px;padding:3px 10px;cursor:pointer;color:var(--ink)}}
@@ -55,9 +58,8 @@ page=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewpo
 </style>
 <header class="top"><div class="in"><a class="brand" href="index.html">Jill <span>&amp;</span> the Beanstalk</a>{nav}</div></header>
 <main>
-<h1>Products to sort</h1>
-<p class="lead">Step 1: give these products a category. Step 2: {len(items):,} active products have no Type. Each one shows its category and the Type I suggest. A Type is only needed where the category doesn't already say what the product is. <b>Nothing has been changed yet.</b></p>
-{catsec}
+<h1>Products with no Type</h1>
+<p class="lead">{len(items):,} active products have no Type. Each one shows its category and the Type I suggest. A Type is only needed where the category doesn't already say what the product is. <b>Nothing has been changed yet.</b></p>
 <div class="stats">
 <div class="stat c3"><b>{need:,}</b><span>need a Type</span></div>
 <div class="stat c4"><b>{cnt['covered']:,}</b><span>category already covers it</span></div>
@@ -79,3 +81,11 @@ q.oninput=go;go();
 </script></html>'''
 open('/private/tmp/claude-501/s/886438429819/scratchpad/wt/docs/new-types.html','w').write(page)
 print(len(items),dict(cnt),len(page)//1024,'KB')
+
+nav2=nav.replace('<a href="new-types.html" class=on aria-current=page>No Type</a>','<a href="new-types.html">No Type</a>').replace('<a href="no-category.html">','<a href="no-category.html" class=on aria-current=page>')
+body=catsec.replace('<h2 id=cats>1. Products that need a category','<h1>Products with no category').replace(')</h2>',')</h1>',1).rsplit('<h2 id=types-sec>',1)[0]
+cp=f'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>No Category · Jill and the Beanstalk</title>{css}<style>.p-ok{{background:#dff3e6}} .p-cat{{background:#eceff3}} .p-warn{{background:#ffd9d2}}</style>
+<header class="top"><div class="in"><a class="brand" href="index.html">Jill <span>&amp;</span> the Beanstalk</a>{nav2}</div></header><main>{body}</main></html>'''
+open('/private/tmp/claude-501/s/886438429819/scratchpad/wt/docs/no-category.html','w').write(cp)
+print('cat page ok')
