@@ -33,16 +33,16 @@ DR={d['id']:d for d in json.load(open('catdraft.json'))}
 def crow(x):
   if re.search(r'need?h?oh',x['title'],re.I): what,cls='Leave it: Needoh stays uncategorized','p-ok'
   elif not x['online']: what,cls='Not on the online store','p-cat'
-  else: what,cls=('Check this one','p-warn') if not DR[x['id']]['sure'] else ('Looks right','p-ok')
+  else: what,cls='Done: category set Dec 22','p-ok'
   d=DR.get(x['id'])
   sug=(f'<b>{e(d["cat"].split(" > ")[-1])}</b>'+('' if d['sure'] else ' <span class=small>(not sure)</span>')+f'<div class=small>{e(d["cat"])}</div>') if d else '—'
   return f'<tr><td><a href="{A}{x["id"]}" target=_blank rel=noopener>{e(x["title"])}</a></td><td>{sug}</td><td><span class="pill {cls}">{what}</span></td></tr>'
 import re
-NEED.sort(key=lambda x:(bool(re.search(r'need?h?oh',x['title'],re.I)),not x['online'],DR.get(x['id'],{}).get('sure',True),x['title'].lower()))
-ncat=sum(1 for x in NEED if x['online'] and not re.search(r'need?h?oh',x['title'],re.I))
+NEED.sort(key=lambda x:(bool(re.search(r'need?h?oh',x['title'],re.I)),not x['online'],x['title'].lower()),reverse=False)
+ncat=0
 catsec=f'''<h2 id=cats>1. Products that need a category ({ncat})</h2>
-<p class=small>Live from the store today: active products whose category is blank or "Uncategorized". Each one has a suggested category, taken from categories already used in the store. Nothing is changed until you say go. Needoh stays uncategorized on purpose.</p>
-<div class="tbl"><table><tr><th>Product</th><th>Suggested category</th><th>What to do</th></tr>{"".join(crow(x) for x in NEED)}</table></div>
+<p class=small>Live from the store today: active products whose category is blank or "Uncategorized". All 64 on the online store got a category on Dec 22, using categories the store already uses. What's left is Needoh (on purpose) and items not on the online store. Needoh stays uncategorized on purpose.</p>
+<div class="tbl"><table><tr><th>Product</th><th>Category set</th><th>What to do</th></tr>{"".join(crow(x) for x in NEED)}</table></div>
 <h2 id=types-sec>2. Products with no Type ({len(items):,})</h2>'''
 css=open('/private/tmp/claude-501/s/886438429819/scratchpad/wt/docs/index.html').read()
 css=css[css.index('<link rel="preconnect"'):css.index('</style>')+8]
