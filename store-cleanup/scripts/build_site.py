@@ -94,7 +94,7 @@ def collections_for_type(t):
 
 
 # ---------- page shell ----------
-NAV = [('index.html', 'Home'), ('collections.html', 'Collections'), ('tags.html', 'Tags'),
+NAV = [('index.html', 'Home'), ('collections.html', 'Collections'), ('collection-cleanup.html', 'Collection Cleanup'), ('tags.html', 'Tags'),
        ('types.html', 'Types'), ('type-list.html', 'New Type List'), ('no-category.html', 'No Category'), ('new-types.html', 'No Type'), ('products.html', 'Products to Fix'), ('keep.html', 'Keep List')]
 UPDATED = datetime.date.today().strftime('%B %-d, %Y')
 
